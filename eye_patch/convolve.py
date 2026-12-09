@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 
 def convolve_image_by_scale(
-    image_data: NDArray[np.floating], scale: int
+    image_data: NDArray[np.floating], scale: int, open_filter: bool = True
 ) -> NDArray[np.floating]:
     """Generate a convolved version of the input image based on some convolved scale.
     Note that here the scale refers to the scales used by wsclean, which (via radler)
@@ -55,6 +55,7 @@ def convolve_image_by_scale(
     Args:
         image_data (NDArray[np.floating]): The imaged to be convolved
         scale (int): The pixel scale to smooth with
+        open_filter (bool, optional): Apply the open filter before the convolution. Without it the noise of the convolved image stays centred on zero. Defaults to True.
 
     Returns:
         NDArray[np.floating]: Smoother version of the input image
@@ -62,10 +63,11 @@ def convolve_image_by_scale(
 
     # A grey opening is a minimum then maximum filter, but correctly handles
     # the filter origin so even sized scales do not shift the image
-    logger.info("Computing the open filter image")
-    image_data = grey_opening(
-        input=image_data, size=(scale,) * image_data.ndim, mode="wrap"
-    )
+    if open_filter:
+        logger.info("Computing the open filter image")
+        image_data = grey_opening(
+            input=image_data, size=(scale,) * image_data.ndim, mode="wrap"
+        )
 
     logger.info(f"Convoling with {scale=}")
 
@@ -89,6 +91,68 @@ def convolve_image_by_scale(
     logger.info(f"{image_data.shape=} {kernel.shape=}")
     image_convolved: NDArray[np.floating] = fftconvolve(image_data, kernel, mode="same")
     return image_convolved
+
+
+def _median_absolute_deviation_std(values: NDArray[np.floating]) -> float:
+    """The standard deviation of normally distributed values, estimated from their
+    median absolute deviation so that emission has little effect on it"""
+    return float(1.4826 * np.median(np.abs(values - np.median(values))))
+
+
+def _leave_negative_holes_unfilled(
+    base_image: NDArray[np.floating],
+    scale: int,
+    flood_floor: NDArray[np.bool],
+    filled_floor: NDArray[np.bool],
+    negative_clip: float,
+) -> NDArray[np.bool]:
+    """Take out of a filled flood floor the hole pixels that are significantly
+    negative at this scale. They are judged on the image smoothed by the Gaussian of
+    the scale without the open filter, as the open filter pulls the noise negative.
+    The noise is that of the smoothed image outside the flood floor. Blanked pixels,
+    which are zero in the image, are left out of it. Should there be no noise to
+    estimate, every hole stays filled.
+
+    Args:
+        base_image (NDArray[np.floating]): The two-dimensional image at its native resolution. It is not modified.
+        scale (int): The scale, in pixels. A scale of 0 uses the image at its native resolution.
+        flood_floor (NDArray[np.bool]): The pixels above the flood clip, before its holes are filled
+        filled_floor (NDArray[np.bool]): The flood floor with its holes filled
+        negative_clip (float): Hole pixels below minus this many times the noise of the smoothed image are not filled
+
+    Returns:
+        NDArray[np.bool]: The filled flood floor without the significantly negative hole pixels
+    """
+    # Without a hole there is nothing to leave unfilled, which saves the convolution
+    holes = filled_floor & ~flood_floor
+    if not np.any(holes):
+        logger.info(f"{scale=}: the flood floor has no holes")
+        return filled_floor
+
+    smoothed = (
+        convolve_image_by_scale(image_data=base_image, scale=scale, open_filter=False)
+        if scale > 0
+        else base_image
+    )
+
+    # Blanked pixels are zero by now. They are not noise, and would lower the estimate
+    outside_floor = smoothed[~flood_floor & (base_image != 0)]
+    noise = (
+        _median_absolute_deviation_std(values=outside_floor)
+        if outside_floor.size > 0
+        else 0.0
+    )
+    if not noise > 0:
+        logger.warning(
+            f"{scale=}: no noise could be estimated outside the flood floor, so every hole is filled"
+        )
+        return filled_floor
+
+    unfilled = holes & (smoothed < -negative_clip * noise)
+    logger.info(
+        f"{scale=}: leaving {np.sum(unfilled)} of {np.sum(holes)} hole pixels unfilled, below {-negative_clip} x {noise=:.3g}"
+    )
+    return filled_floor & ~unfilled
 
 
 def _create_convolved_scale_mask(
@@ -137,9 +201,19 @@ def _create_convolved_scale_mask(
         logger.warning(f"{flood_clip=}, too low for {scale=}. Setting to 0.8")
         flood_clip = 0.8
 
-    flood_floor_mask = binary_fill_holes(
-        input=convolved_image > (mac_threshold * flood_clip)
-    )
+    flood_floor = convolved_image > (mac_threshold * flood_clip)
+    flood_floor_mask = binary_fill_holes(input=flood_floor)
+
+    # By default every hole is filled. Optionally the pixels of a hole that are
+    # significantly negative at this scale are left out
+    if masking_options.fill_holes_negative_clip is not None:
+        flood_floor_mask = _leave_negative_holes_unfilled(
+            base_image=base_image,
+            scale=scale,
+            flood_floor=flood_floor,
+            filled_floor=flood_floor_mask,
+            negative_clip=masking_options.fill_holes_negative_clip,
+        )
 
     # Ensure positive only pixels. useful (necessary?) at larger scales bridging
     # across negative pixels
@@ -220,6 +294,12 @@ def create_convolved_erosion_mask(
     threads = masking_options.convolve_first_threads
     assert threads >= 1, f"{threads=}, but should be at least 1"
     logger.info(f"Processing up to {threads} scales at once")
+
+    # Below a negative clip are pixels above zero, which are not negative at all
+    negative_clip = masking_options.fill_holes_negative_clip
+    assert negative_clip is None or negative_clip >= 0, (
+        f"fill_holes_negative_clip={negative_clip}, but should be at least 0"
+    )
 
     create_scale_mask = partial(
         _create_convolved_scale_mask,
