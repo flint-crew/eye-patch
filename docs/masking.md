@@ -306,6 +306,27 @@ native scale (a scale of `0`), the flood clip is raised to at least `0.8`.
 `--convolve-first-threads` sets how many scales are processed at once. More
 threads are faster, but use more memory.
 
+### Holes in the flood fill
+
+At each scale the holes of the flood floor (the pixels above the flood clip) are
+filled before the flood fill, so an island covers everything it encloses. Many
+of these holes are made by the `open` filter, which pulls the noise of the
+filtered image below zero, and filling them is wanted. Others are negative bowls
+around bright sources or artefacts, which the clean should not reach into.
+
+`--fill-holes-negative-clip` is opt in. It leaves unfilled the hole pixels that
+are below minus this many times the noise of the image smoothed to the scale
+without the `open` filter. The noise is the median absolute deviation of that
+smoothed image outside the flood floor, with blanked pixels left out. Holes at
+the level of the noise are still filled. A patch of the flood floor inside a
+negative hole drops out of the mask, unless it has a seed of its own.
+
+A value of `3` is a reasonable start. Each pixel is tested on its own, and the
+erosion enlarges whatever is left unfilled. In tests on noise alone, a hole
+loses about 1% of its area at `3` and about 10% at `2`, at every scale. Without
+the option every hole is filled, as in earlier versions. The option costs one
+more convolution for each scale that has holes.
+
 ## Working with per-scale masks
 
 Per-scale masks, from either the multi-scale beam erosion or `--convolve-first`,
