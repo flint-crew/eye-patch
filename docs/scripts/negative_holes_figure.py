@@ -1,8 +1,8 @@
 """Make the figure in docs/masking.md that shows a negative bowl left out of a clean
-mask by ``fill_holes_negative_clip``. It is made from an image that is not part of
-the repository: the round 2 image of beam 23 of SB70271, an EMU field in the Galactic
-plane, masked with the settings of the round that followed. From the root of the
-repository run:
+mask by ``convolve_first_fill_holes_negative_clip``. It is made from an image that is
+not part of the repository: the round 2 image of beam 23 of SB70271, an EMU field in
+the Galactic plane, masked with the settings of the round that followed. From the
+root of the repository run:
 
     uv run --with matplotlib python docs/scripts/negative_holes_figure.py <image.fits>
 
@@ -88,7 +88,9 @@ def make_panels(image_path: Path) -> dict[str, np.ndarray]:
             base_image=image,
             fits_header=header,
             scale=SCALE,
-            masking_options=MaskingOptions(**MASKING, fill_holes_negative_clip=clip),
+            masking_options=MaskingOptions(
+                **MASKING, convolve_first_fill_holes_negative_clip=clip
+            ),
         )
         for name, clip in (("filled", None), ("unfilled", NEGATIVE_CLIP))
     }

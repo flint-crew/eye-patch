@@ -235,7 +235,7 @@ def _ring_masks(
             seed_clip=1.2,
             flood_clip=0.025,
             mac_box_size=50,
-            fill_holes_negative_clip=negative_clip,
+            convolve_first_fill_holes_negative_clip=negative_clip,
         ),
     )
 
@@ -251,7 +251,7 @@ def _ring() -> NDArray[np.bool]:
 
 
 @pytest.mark.parametrize("scale", [0, 8])
-def test_fill_holes_negative_clip_leaves_a_bowl_unfilled(
+def test_convolve_first_fill_holes_negative_clip_leaves_a_bowl_unfilled(
     beam_fits_header: fits.Header, scale: int
 ) -> None:
     """A deep negative bowl inside a ring of emission is a hole of the flood floor.
@@ -268,7 +268,7 @@ def test_fill_holes_negative_clip_leaves_a_bowl_unfilled(
 
 
 @pytest.mark.parametrize("scale", [0, 8])
-def test_fill_holes_negative_clip_still_fills_noise(
+def test_convolve_first_fill_holes_negative_clip_still_fills_noise(
     beam_fits_header: fits.Header, scale: int
 ) -> None:
     """A hole of noise inside a ring of emission is still filled with the option,
@@ -283,7 +283,7 @@ def test_fill_holes_negative_clip_still_fills_noise(
 
 
 @pytest.mark.parametrize("scale", [0, 8])
-def test_fill_holes_negative_clip_large_is_the_default(
+def test_convolve_first_fill_holes_negative_clip_large_is_the_default(
     beam_fits_header: fits.Header, scale: int
 ) -> None:
     """No pixel is below an enormous negative clip, so every hole is filled"""
@@ -296,7 +296,7 @@ def test_fill_holes_negative_clip_large_is_the_default(
 
 
 @pytest.mark.parametrize("scale", [0, 8])
-def test_fill_holes_negative_clip_ignores_blanked_pixels(
+def test_convolve_first_fill_holes_negative_clip_ignores_blanked_pixels(
     beam_fits_header: fits.Header, scale: int
 ) -> None:
     """Blanked pixels are zero by the time a scale is masked. They are not noise, so
@@ -316,7 +316,9 @@ def test_fill_holes_negative_clip_ignores_blanked_pixels(
     assert np.mean(masks[-6.0][_ring()]) > 0.99
 
 
-def test_fill_holes_negative_clip_drops_a_floor_patch_in_a_negative_hole() -> None:
+def test_convolve_first_fill_holes_negative_clip_drops_a_floor_patch_in_a_negative_hole() -> (
+    None
+):
     """A patch of the flood floor inside a negative hole joins the island around it
     through the filled hole. Once the hole is left unfilled the patch is on its own,
     and without a seed it drops out of the flood fill"""
@@ -340,7 +342,7 @@ def test_fill_holes_negative_clip_drops_a_floor_patch_in_a_negative_hole() -> No
     assert np.all(unfilled[ring])
 
 
-def test_fill_holes_negative_clip_without_holes_does_not_convolve(
+def test_convolve_first_fill_holes_negative_clip_without_holes_does_not_convolve(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The image is only smoothed again for a scale whose flood floor has holes"""
@@ -363,7 +365,7 @@ def test_fill_holes_negative_clip_without_holes_does_not_convolve(
 
 
 @pytest.mark.parametrize("outside", [0.0, -1.0])
-def test_fill_holes_negative_clip_without_noise_fills_every_hole(
+def test_convolve_first_fill_holes_negative_clip_without_noise_fills_every_hole(
     caplog: pytest.LogCaptureFixture, outside: float
 ) -> None:
     """Without noise outside the flood floor no pixel is known to be negative, so
@@ -390,10 +392,10 @@ def test_fits_masking_convolve_first_negative_clip_must_not_be_negative(
     fits_dir: Path,
 ) -> None:
     """Below a negative clip are pixels above zero, which are not negative at all"""
-    with pytest.raises(AssertionError, match="fill_holes_negative_clip"):
+    with pytest.raises(AssertionError, match="convolve_first_fill_holes_negative_clip"):
         create_mask_from_fits(
             fits_image_path=fits_dir / "image.fits",
             masking_options=MaskingOptions(
-                convolve_first=True, fill_holes_negative_clip=-1.0
+                convolve_first=True, convolve_first_fill_holes_negative_clip=-1.0
             ),
         )

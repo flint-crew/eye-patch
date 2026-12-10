@@ -349,12 +349,13 @@ an island covers everything it encloses. Many of these holes are made by the
 `open` filter, as above, and filling them is wanted. Others are negative bowls
 around bright sources or artefacts, which the clean should not reach into.
 
-`--fill-holes-negative-clip` is opt in. It leaves unfilled the hole pixels that
-are below minus this many times the noise of the image smoothed to the scale
-without the `open` filter. The noise is the median absolute deviation of that
-smoothed image outside the flood floor, with blanked pixels left out. Holes at
-the level of the noise are still filled. A patch of the flood floor inside a
-negative hole drops out of the mask, unless it has a seed of its own.
+`--convolve-first-fill-holes-negative-clip` is opt in. It leaves unfilled the
+hole pixels that are below minus this many times the noise of the image smoothed
+to the scale without the `open` filter. The noise is the median absolute
+deviation of that smoothed image outside the flood floor, with blanked pixels
+left out. Holes at the level of the noise are still filled. A patch of the flood
+floor inside a negative hole drops out of the mask, unless it has a seed of its
+own.
 
 A value of `3` is a reasonable start. Each pixel is tested on its own, and the
 erosion enlarges whatever is left unfilled. In tests on noise alone, a hole
@@ -375,10 +376,11 @@ arcminutes across. The left panel is the image smoothed to the scale without the
 `open` filter, in units of its noise. Its colours are linear within three times
 the noise either side of zero, and logarithmic beyond. The bowl is a hole of the
 flood floor, so with every hole filled (middle) the mask covers the whole panel.
-With `--fill-holes-negative-clip 3` (right) the bowl is left out of the mask.
-The line on each panel is where the smoothed image is three times its noise
-below zero. The mask stops a little outside the line, as the erosion enlarges
-what is left unfilled, and the bright source inside the bowl stays in the mask.
+With `--convolve-first-fill-holes-negative-clip 3` (right) the bowl is left out
+of the mask. The line on each panel is where the smoothed image is three times
+its noise below zero. The mask stops a little outside the line, as the erosion
+enlarges what is left unfilled, and the bright source inside the bowl stays in
+the mask.
 ```
 
 ```{figure} _static/negative_holes_dark.png
@@ -391,10 +393,11 @@ arcminutes across. The left panel is the image smoothed to the scale without the
 `open` filter, in units of its noise. Its colours are linear within three times
 the noise either side of zero, and logarithmic beyond. The bowl is a hole of the
 flood floor, so with every hole filled (middle) the mask covers the whole panel.
-With `--fill-holes-negative-clip 3` (right) the bowl is left out of the mask.
-The line on each panel is where the smoothed image is three times its noise
-below zero. The mask stops a little outside the line, as the erosion enlarges
-what is left unfilled, and the bright source inside the bowl stays in the mask.
+With `--convolve-first-fill-holes-negative-clip 3` (right) the bowl is left out
+of the mask. The line on each panel is where the smoothed image is three times
+its noise below zero. The mask stops a little outside the line, as the erosion
+enlarges what is left unfilled, and the bright source inside the bowl stays in
+the mask.
 ```
 
 ## Working with per-scale masks

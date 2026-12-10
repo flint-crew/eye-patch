@@ -206,13 +206,13 @@ def _create_convolved_scale_mask(
 
     # By default every hole is filled. Optionally the pixels of a hole that are
     # significantly negative at this scale are left out
-    if masking_options.fill_holes_negative_clip is not None:
+    if masking_options.convolve_first_fill_holes_negative_clip is not None:
         flood_floor_mask = _leave_negative_holes_unfilled(
             base_image=base_image,
             scale=scale,
             flood_floor=flood_floor,
             filled_floor=flood_floor_mask,
-            negative_clip=masking_options.fill_holes_negative_clip,
+            negative_clip=masking_options.convolve_first_fill_holes_negative_clip,
         )
 
     # Ensure positive only pixels. useful (necessary?) at larger scales bridging
@@ -296,9 +296,9 @@ def create_convolved_erosion_mask(
     logger.info(f"Processing up to {threads} scales at once")
 
     # Below a negative clip are pixels above zero, which are not negative at all
-    negative_clip = masking_options.fill_holes_negative_clip
+    negative_clip = masking_options.convolve_first_fill_holes_negative_clip
     assert negative_clip is None or negative_clip >= 0, (
-        f"fill_holes_negative_clip={negative_clip}, but should be at least 0"
+        f"convolve_first_fill_holes_negative_clip={negative_clip}, but should be at least 0"
     )
 
     create_scale_mask = partial(
