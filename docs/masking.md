@@ -400,6 +400,38 @@ enlarges what is left unfilled, and the bright source inside the bowl stays in
 the mask.
 ```
 
+### Lowering the flood floor
+
+With a flood clip near `0` the flood floor sits just above zero on the filtered
+image, which is still some way above its noise. As the minimum absolute clip is
+never negative, no flood clip can put the floor any lower, so faint emission
+around an island can stay out of the mask.
+
+`--convolve-first-flood-bias-factor` is opt in. At scales above `0` it lowers
+the floor towards the noise of the filtered image, which sits a bias below zero,
+as described above. The zero point of the floor is moved to this many times the
+size of the bias above the noise. A factor of `1` is the floor as it is, and
+lower factors grow islands further into faint emission. The flood clip times the
+minimum absolute clip is still added on top, so a deep negative nearby raises
+the floor as before. The seeds, which keep islands of noise out of the mask, and
+the native scale are unchanged.
+
+The bias is measured from the filtered image at or below zero, which is sky that
+holds little emission, as the centre of that sky. Blanked pixels are left out.
+The factor must be above `0`, as the zero point of the floor is otherwise within
+the noise.
+
+One factor is not equally strict at every scale. The floor is nearest the noise
+at the smallest scale above `0`, which is where a lower floor takes in the most
+noise at the edges of islands. A lower floor can also close an island around a
+negative bowl, which is then filled as a hole, so the option is best used with
+`--convolve-first-fill-holes-negative-clip`.
+
+A factor of `0.75` is a reasonable start. On two EMU images of the Galactic
+plane, with a flood clip of `0.025`, it grew the masks by 21% and 53% at a scale
+of `8`, and by 7 to 28% at larger scales. So far it has been judged on the masks
+it makes, and not yet on images cleaned with them.
+
 ## Working with per-scale masks
 
 Per-scale masks, from either the multi-scale beam erosion or `--convolve-first`,
