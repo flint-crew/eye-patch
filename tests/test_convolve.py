@@ -399,3 +399,187 @@ def test_fits_masking_convolve_first_negative_clip_must_not_be_negative(
                 convolve_first=True, convolve_first_fill_holes_negative_clip=-1.0
             ),
         )
+
+
+def _halo_mask(
+    header: fits.Header,
+    scale: int,
+    bias_factor: float | None,
+    flood_clip: float = 0.025,
+) -> NDArray[np.bool]:
+    """The mask of a bright compact source inside a faint, wide halo"""
+    rng = np.random.default_rng(seed=5)
+    image = rng.normal(size=(200, 200)).astype(np.float32)
+    yy, xx = np.mgrid[:200, :200]
+    radius_squared = (yy - 100) ** 2 + (xx - 100) ** 2
+    image += 20.0 * np.exp(-radius_squared / (2 * 6.0**2))
+    image += 1.0 * np.exp(-radius_squared / (2 * 30.0**2))
+    return convolve._create_convolved_scale_mask(
+        base_image=image,
+        fits_header=header,
+        scale=scale,
+        masking_options=MaskingOptions(
+            convolve_first=True,
+            seed_clip=1.2,
+            flood_clip=flood_clip,
+            mac_box_size=50,
+            convolve_first_flood_bias_factor=bias_factor,
+        ),
+    )
+
+
+@pytest.mark.parametrize("scale", [8, 16])
+def test_flood_bias_factor_of_one_is_the_default(
+    beam_fits_header: fits.Header, scale: int
+) -> None:
+    """A factor of 1 leaves the zero point of the flood floor at zero, which is where
+    it is without the option"""
+    default = _halo_mask(beam_fits_header, scale, bias_factor=None)
+    with_factor = _halo_mask(beam_fits_header, scale, bias_factor=1.0)
+
+    assert np.any(default)
+    np.testing.assert_array_equal(default, with_factor)
+
+
+@pytest.mark.parametrize("scale", [8, 16])
+def test_flood_bias_factor_reaches_fainter_emission(
+    beam_fits_header: fits.Header, scale: int
+) -> None:
+    """A lower floor grows the island further into the faint halo, and only adds to it"""
+    one = _halo_mask(beam_fits_header, scale, bias_factor=1.0)
+    half = _halo_mask(beam_fits_header, scale, bias_factor=0.5)
+
+    assert np.all(half[one])
+    assert np.sum(half) > 1.1 * np.sum(one)
+
+
+@pytest.mark.parametrize("scale", [8, 16])
+def test_flood_bias_factor_keeps_the_flood_clip(
+    beam_fits_header: fits.Header, scale: int
+) -> None:
+    """The minimum absolute clip is still added to the lowered floor, so a higher
+    flood clip grows the island less far"""
+    low = _halo_mask(beam_fits_header, scale, bias_factor=0.5, flood_clip=0.0)
+    high = _halo_mask(beam_fits_header, scale, bias_factor=0.5, flood_clip=0.3)
+
+    assert np.all(low[high])
+    assert np.sum(high) < 0.9 * np.sum(low)
+
+
+def test_flood_bias_factor_leaves_the_native_scale_alone(
+    beam_fits_header: fits.Header,
+) -> None:
+    """The native scale has no open filter, so has no bias"""
+    default = _halo_mask(beam_fits_header, 0, bias_factor=None)
+    with_factor = _halo_mask(beam_fits_header, 0, bias_factor=0.5)
+
+    np.testing.assert_array_equal(default, with_factor)
+
+
+def _noise_with_a_disk(radius: float) -> NDArray[np.float32]:
+    """Noise with a bright disk of emission of some radius, which may be 0"""
+    rng = np.random.default_rng(seed=3)
+    image = rng.normal(size=(256, 256)).astype(np.float32)
+    yy, xx = np.mgrid[:256, :256]
+    image[np.hypot(yy - 128, xx - 128) < radius] += 5.0
+    return image
+
+
+def _open_filter_bias(image: NDArray[np.float32], scale: int) -> float:
+    """The bias of the open filter on an image at a scale"""
+    return convolve._open_filter_bias(
+        base_image=image,
+        convolved_image=convolve_image_by_scale(image_data=image, scale=scale),
+    )
+
+
+@pytest.mark.parametrize("scale", [4, 8, 16])
+def test_open_filter_bias_measures_the_noise_and_ignores_emission(scale: int) -> None:
+    """The open filter pulls noise below zero. Its level is measured from the sky
+    below the flood level, so emission over half of the image barely moves it, while
+    it moves the median of the filtered image by more than the bias itself"""
+    noise = _noise_with_a_disk(radius=0)
+    half_emission = _noise_with_a_disk(radius=104)
+    noise_median = np.median(convolve_image_by_scale(image_data=noise, scale=scale))
+    median_with_emission = np.median(
+        convolve_image_by_scale(image_data=half_emission, scale=scale)
+    )
+
+    bias = _open_filter_bias(noise, scale)
+
+    assert bias < 0
+    assert np.isclose(bias, noise_median, rtol=0.01)
+    assert abs(_open_filter_bias(half_emission, scale) - bias) < 0.1 * abs(bias)
+    assert abs(median_with_emission - noise_median) > abs(bias)
+
+
+@pytest.mark.parametrize("scale", [4, 8, 16])
+def test_open_filter_bias_ignores_blanked_pixels(scale: int) -> None:
+    """Blanked pixels are zero by the time a scale is masked. They are not sky, and
+    would otherwise put the median of a mostly blanked image at zero"""
+    image = _noise_with_a_disk(radius=60)
+    blanked_image = np.zeros((512, 512), dtype=np.float32)
+    blanked_image[128:384, 128:384] = image
+
+    bias = _open_filter_bias(image, scale)
+
+    assert bias < 0
+    assert abs(_open_filter_bias(blanked_image, scale) - bias) < 0.1 * abs(bias)
+
+
+@pytest.mark.parametrize("flood_clip", [0.025, 1.5])
+def test_flood_bias_factor_without_a_bias_leaves_the_floor(
+    beam_fits_header: fits.Header,
+    caplog: pytest.LogCaptureFixture,
+    flood_clip: float,
+) -> None:
+    """A flat image has no bias to measure. With a low flood clip no pixel is below
+    the floor, and with a high one those that are do not sit below zero. Either way
+    the floor is not shifted"""
+    image = np.ones((100, 100), dtype=np.float32)
+    with caplog.at_level(logging.WARNING, logger="eye-patch"):
+        default, with_factor = [
+            convolve._create_convolved_scale_mask(
+                base_image=image,
+                fits_header=beam_fits_header,
+                scale=8,
+                masking_options=MaskingOptions(
+                    convolve_first=True,
+                    seed_clip=0.5,
+                    flood_clip=flood_clip,
+                    convolve_first_flood_bias_factor=bias_factor,
+                ),
+            )
+            for bias_factor in (None, 0.5)
+        ]
+
+    np.testing.assert_array_equal(default, with_factor)
+    assert any("no bias" in record.message for record in caplog.records)
+
+
+def test_fits_masking_convolve_first_flood_bias_factor_must_be_positive(
+    fits_dir: Path,
+) -> None:
+    """At a factor of 0 the zero point of the flood floor is the middle of the noise"""
+    with pytest.raises(AssertionError, match="convolve_first_flood_bias_factor"):
+        create_mask_from_fits(
+            fits_image_path=fits_dir / "image.fits",
+            masking_options=MaskingOptions(
+                convolve_first=True, convolve_first_flood_bias_factor=0.0
+            ),
+        )
+
+
+def test_open_filter_bias_is_small_where_the_open_filter_does_little() -> None:
+    """At a scale of 1 the open filter changes nothing, so the noise stays centred on
+    zero. The sky at or below zero is then half of the noise, and its median is well
+    below the centre, while the bias is close to zero"""
+    rng = np.random.default_rng(seed=6)
+    image = rng.normal(size=(256, 256)).astype(np.float32)
+    filtered = convolve_image_by_scale(image_data=image, scale=1)
+    spread = float(np.std(filtered))
+
+    bias = convolve._open_filter_bias(base_image=image, convolved_image=filtered)
+
+    assert np.median(filtered[filtered <= 0]) < -0.5 * spread
+    assert abs(bias) < 0.1 * spread

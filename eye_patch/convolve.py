@@ -34,6 +34,9 @@ if TYPE_CHECKING:
 
     from eye_patch.options import MaskingOptions
 
+# The number of pixels that the bias of the open filter is measured from
+_BIAS_SAMPLE_SIZE = 2_000_000
+
 
 def convolve_image_by_scale(
     image_data: NDArray[np.floating], scale: int, open_filter: bool = True
@@ -155,6 +158,87 @@ def _leave_negative_holes_unfilled(
     return filled_floor & ~unfilled
 
 
+def _open_filter_bias(
+    base_image: NDArray[np.floating], convolved_image: NDArray[np.floating]
+) -> float:
+    """The level that the open filter pulls the noise of an image to, once it is
+    filtered and convolved to a scale. The open filter takes the maximum of minimums,
+    which pulls noise below zero, increasingly so at larger scales.
+
+    It is measured from the filtered image at or below zero. That is sky which holds
+    little emission, however much of the image the emission covers. Its median would
+    be too low, as the sky is cut off at zero, and by far when the bias is small.
+    The bias is instead the centre of that sky: the level that is the median of the
+    values around it, out to zero on one side and as far on the other.
+
+    Blanked pixels, which are zero in the image, are left out. A large image is
+    sampled on a coarser grid, which is plenty for a median.
+
+    Args:
+        base_image (NDArray[np.floating]): The two-dimensional image at its native resolution. It is not modified.
+        convolved_image (NDArray[np.floating]): ``base_image`` open filtered and convolved to a scale above 0
+
+    Returns:
+        float: The bias, in the units of the convolved image. It is 0 should the noise not sit below zero.
+    """
+    step = max(1, int(np.sqrt(convolved_image.size / _BIAS_SAMPLE_SIZE)))
+    sample = convolved_image[::step, ::step]
+    sky = np.sort(sample[(sample <= 0) & (base_image[::step, ::step] != 0)])
+    if sky.size == 0:
+        return 0.0
+
+    # The centre lies between the median of all of the sky and zero. The values
+    # around a level below the centre have a median above that level, so bisect
+    low, high = float(sky[sky.size // 2]), 0.0
+    for _ in range(40):
+        level = 0.5 * (low + high)
+        first = int(np.searchsorted(sky, 2.0 * level, side="right"))
+        if first < sky.size and sky[(first + sky.size) // 2] > level:
+            low = level
+        else:
+            high = level
+
+    # The centre was above every level tried, so the noise is not below zero
+    return 0.0 if high == 0.0 else 0.5 * (low + high)
+
+
+def _flood_bias_shift(
+    base_image: NDArray[np.floating],
+    convolved_image: NDArray[np.floating],
+    scale: int,
+    bias_factor: float,
+) -> float:
+    """The shift that lowers the flood level of a scale above 0 towards the noise of
+    the filtered image. The noise sits a bias below zero (see ``_open_filter_bias``),
+    and the zero point of the floor is moved to ``bias_factor`` times the size of the
+    bias above it. A factor of 1 is zero itself, so shifts nothing.
+
+    The shift is added to the flood level, so the minimum absolute clip still raises
+    the floor beside deep negatives.
+
+    Args:
+        base_image (NDArray[np.floating]): The two-dimensional image at its native resolution. It is not modified.
+        convolved_image (NDArray[np.floating]): ``base_image`` open filtered and convolved to the scale
+        scale (int): The scale, in pixels, above 0
+        bias_factor (float): The number of times the size of the bias that the zero point of the floor is above the noise
+
+    Returns:
+        float: The shift to add to the flood level, which is negative for a factor below 1
+    """
+    bias = _open_filter_bias(base_image=base_image, convolved_image=convolved_image)
+    if not bias < 0:
+        logger.warning(
+            f"{scale=}: no bias of the open filter could be measured, so the flood floor is not shifted"
+        )
+        return 0.0
+
+    shift = (1.0 - bias_factor) * bias
+    logger.info(
+        f"{scale=}: open filter {bias=:.3g}, flood floor shifted by {shift:.3g}"
+    )
+    return shift
+
+
 def _create_convolved_scale_mask(
     base_image: NDArray[np.floating],
     fits_header: fits.Header,
@@ -201,7 +285,19 @@ def _create_convolved_scale_mask(
         logger.warning(f"{flood_clip=}, too low for {scale=}. Setting to 0.8")
         flood_clip = 0.8
 
-    flood_floor = convolved_image > (mac_threshold * flood_clip)
+    # The floor follows the minimum absolute clip. Optionally, at scales above 0, it
+    # is also lowered by a share of the bias that the open filter puts on the noise
+    flood_level = mac_threshold * flood_clip
+    bias_factor = masking_options.convolve_first_flood_bias_factor
+    if scale > 0 and bias_factor is not None:
+        flood_level += _flood_bias_shift(
+            base_image=base_image,
+            convolved_image=convolved_image,
+            scale=scale,
+            bias_factor=bias_factor,
+        )
+
+    flood_floor = convolved_image > flood_level
     flood_floor_mask = binary_fill_holes(input=flood_floor)
 
     # By default every hole is filled. Optionally the pixels of a hole that are
@@ -299,6 +395,12 @@ def create_convolved_erosion_mask(
     negative_clip = masking_options.convolve_first_fill_holes_negative_clip
     assert negative_clip is None or negative_clip >= 0, (
         f"convolve_first_fill_holes_negative_clip={negative_clip}, but should be at least 0"
+    )
+
+    # At or below 0 the zero point of the flood floor is within the noise
+    bias_factor = masking_options.convolve_first_flood_bias_factor
+    assert bias_factor is None or bias_factor > 0, (
+        f"convolve_first_flood_bias_factor={bias_factor}, but should be above 0"
     )
 
     create_scale_mask = partial(
