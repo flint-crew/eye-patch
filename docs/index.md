@@ -9,6 +9,7 @@
 ```{toctree}
 :maxdepth: 1
 masking.md
+flood_bias.md
 ```
 
 ## Indices and tables

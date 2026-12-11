@@ -361,6 +361,8 @@ bright source inside it stays in the mask. The line is where the smoothed image
 (left) is three times its noise below zero.
 ```
 
+(flood-bias-factor)=
+
 ### Lowering the flood floor
 
 A flood clip near `0` puts the flood floor just above zero, which is still well
@@ -372,6 +374,9 @@ scales above `0`. A factor of `1` leaves the floor where it is, and lower
 factors grow islands further into faint emission. It must be above `0`. The
 seeds are unchanged, and a higher flood clip still raises the floor, most of all
 beside deep negatives.
+
+How that noise is measured, and the floor set from it, is described in
+{doc}`flood_bias`.
 
 <!-- The figures are made with docs/scripts/flood_bias_figure.py -->
 
