@@ -308,61 +308,32 @@ threads are faster, but use more memory.
 
 ### The `open` filter lowers the noise
 
-The `open` filter gives each pixel the highest of the minima of the boxes that
-contain it, where a box is as wide as the scale. A pixel therefore stays bright
-only if every pixel of some box around it is bright. Noise rarely is, so the
-filtered image of empty sky sits below zero, and further below at larger scales.
-In one EMU image of the Galactic plane it sat about 0.8 times the noise of the
-image below zero at a scale of `8`, twice the noise at `64` and three times at
-`512`.
+The `open` filter keeps a pixel bright only if every pixel of some box around it
+is bright. Noise rarely is, so empty sky in the filtered image sits below zero,
+and further below at larger scales. In one EMU image of the Galactic plane it
+sat 0.7 times the noise of the image below zero at a scale of `8`, twice the
+noise at `64` and three times at `512`.
 
-This is why low flood clips work with `--convolve-first`, and are needed. The
-clipping level is the size of the minimum of this lowered image, so it is raised
-as well. The flood floor is the pixels above the flood clip, and a floor just
-above zero already rejects most of the noise. One flood clip is also stricter at
-larger scales, where the noise sits further below zero.
+This is why low flood clips work with `--convolve-first`: a flood floor just
+above zero already rejects most of the noise. Faint emission is lowered as well,
+though. Where it dips below the floor it leaves a hole in an island, and the
+faint edge of an island is left out of the mask.
 
-Faint emission is lowered along with the noise. Wherever it dips, the filtered
-image falls below the flood floor, which leaves holes in an island of faint
-emission.
-
-<!-- The figure is from a study of the masks of beam 23 of SB70271, an EMU field -->
-
-```{figure} _static/open_filter_holes.png
-:alt: Two cuts through an island of faint emission. At a scale of 8 the filtered image dips below the flood floor in several places, each of which is a hole in the island. At a scale of 16 the filtered image is below the floor along the whole cut, so there is no island.
-:width: 100%
-
-A row through a large island of faint emission in an EMU image of the Galactic
-plane, in units of the noise of the image, with a flood clip of `0.025`. At a
-scale of `8` (top) the image smoothed to the scale (green) is one to two times
-the noise above zero, but after the `open` filter (blue) it is only just above
-the flood floor (dashed). Wherever it dips below the floor there is a hole (red)
-in the island (grey). At a scale of `16` (bottom) the `open` filter lowers the
-whole row below the floor, so this emission is not in the mask of that scale at
-all.
-```
+The two options below change how holes and faint edges are handled. Both are opt
+in, and so far have been judged on the masks they make, not on images cleaned
+with them.
 
 ### Holes in the flood fill
 
-At each scale the holes of the flood floor are filled before the flood fill, so
-an island covers everything it encloses. Many of these holes are made by the
-`open` filter, as above, and filling them is wanted. Others are negative bowls
-around bright sources or artefacts, which the clean should not reach into.
+The holes of the flood floor are filled before the flood fill, so an island
+covers everything it encloses. Most holes are made by the `open` filter and
+should be filled. Others are negative bowls around bright sources or artefacts,
+which the clean should not reach into.
 
-`--convolve-first-fill-holes-negative-clip` is opt in. It leaves unfilled the
-hole pixels that are below minus this many times the noise of the image smoothed
-to the scale without the `open` filter. The noise is the median absolute
-deviation of that smoothed image outside the flood floor, with blanked pixels
-left out. Holes at the level of the noise are still filled. A patch of the flood
-floor inside a negative hole drops out of the mask, unless it has a seed of its
-own.
-
-A value of `3` is a reasonable start. Each pixel is tested on its own, and the
-erosion enlarges whatever is left unfilled. In tests on noise alone, a hole
-loses about 1% of its area at `3` and about 10% at `2`, at every scale. Without
-the option every hole is filled, as in earlier versions. The option costs one
-more convolution for each scale that has holes. So far it has been judged on the
-masks it makes, and not yet on images cleaned with them.
+`--convolve-first-fill-holes-negative-clip` leaves unfilled the hole pixels that
+are below minus this many times the noise of the image smoothed to the scale. A
+value of `3` is a reasonable start: it leaves out a negative bowl, while holes
+at the level of the noise are still filled.
 
 <!-- The figures are made with docs/scripts/negative_holes_figure.py -->
 
@@ -371,16 +342,11 @@ masks it makes, and not yet on images cleaned with them.
 :figclass: only-light
 :width: 100%
 
-A negative bowl in the same EMU image, at a scale of `16`. Each panel is 15
-arcminutes across. The left panel is the image smoothed to the scale without the
-`open` filter, in units of its noise. Its colours are linear within three times
-the noise either side of zero, and logarithmic beyond. The bowl is a hole of the
-flood floor, so with every hole filled (middle) the mask covers the whole panel.
-With `--convolve-first-fill-holes-negative-clip 3` (right) the bowl is left out
-of the mask. The line on each panel is where the smoothed image is three times
-its noise below zero. The mask stops a little outside the line, as the erosion
-enlarges what is left unfilled, and the bright source inside the bowl stays in
-the mask.
+A negative bowl in an EMU image of the Galactic plane, at a scale of `16`. Each
+panel is 15 arcminutes across. With every hole filled (middle) the mask covers
+the bowl. With a negative clip of `3` (right) the bowl is left out, and the
+bright source inside it stays in the mask. The line is where the smoothed image
+(left) is three times its noise below zero.
 ```
 
 ```{figure} _static/negative_holes_dark.png
@@ -388,54 +354,73 @@ the mask.
 :figclass: only-dark
 :width: 100%
 
-A negative bowl in the same EMU image, at a scale of `16`. Each panel is 15
-arcminutes across. The left panel is the image smoothed to the scale without the
-`open` filter, in units of its noise. Its colours are linear within three times
-the noise either side of zero, and logarithmic beyond. The bowl is a hole of the
-flood floor, so with every hole filled (middle) the mask covers the whole panel.
-With `--convolve-first-fill-holes-negative-clip 3` (right) the bowl is left out
-of the mask. The line on each panel is where the smoothed image is three times
-its noise below zero. The mask stops a little outside the line, as the erosion
-enlarges what is left unfilled, and the bright source inside the bowl stays in
-the mask.
+A negative bowl in an EMU image of the Galactic plane, at a scale of `16`. Each
+panel is 15 arcminutes across. With every hole filled (middle) the mask covers
+the bowl. With a negative clip of `3` (right) the bowl is left out, and the
+bright source inside it stays in the mask. The line is where the smoothed image
+(left) is three times its noise below zero.
 ```
 
 ### Lowering the flood floor
 
-With a flood clip near `0` the flood floor sits just above zero on the filtered
-image, which is still some way above its noise. As the minimum absolute clip is
-never negative, no flood clip can put the floor any lower, so faint emission
-around an island can stay out of the mask.
+A flood clip near `0` puts the flood floor just above zero, which is still well
+above the noise of the filtered image. Faint emission at the edge of an island
+can then stay out of the mask.
 
-`--convolve-first-flood-bias-factor` is opt in. At scales above `0` it lowers
-the floor towards the noise of the filtered image, which sits a bias below zero,
-as described above. The zero point of the floor is moved to this many times the
-size of the bias above the noise. A factor of `1` is the floor as it is, and
-lower factors grow islands further into faint emission. The flood clip times the
-minimum absolute clip is still added on top, so a deep negative nearby raises
-the floor as before. The seeds, which keep islands of noise out of the mask, and
-the native scale are unchanged.
+`--convolve-first-flood-bias-factor` lowers the floor towards that noise, at
+scales above `0`. A factor of `1` leaves the floor where it is, and lower
+factors grow islands further into faint emission. It must be above `0`. The
+seeds are unchanged, and a higher flood clip still raises the floor, most of all
+beside deep negatives.
 
-The bias is measured from the filtered image at or below zero, which is sky that
-holds little emission, as the centre of that sky. Blanked pixels are left out.
-The factor must be above `0`, as the zero point of the floor is otherwise within
-the noise.
+<!-- The figures are made with docs/scripts/flood_bias_figure.py -->
 
-At the edge of the image, and beside blanked pixels, part of the smoothing
-kernel lies off the sky, which pulls the noise of the filtered image towards
-zero. The floor is lowered by that much less there, and not at all on the
-blanked pixels themselves, which would otherwise all be above it.
+```{figure} _static/flood_bias_light.png
+:alt: Three panels. The smoothed image has bright emission along the bottom and the right, and a fainter arc of emission in the upper left. The mask without the option covers only the bright emission. The mask with a factor of 0.75 also covers the arc.
+:figclass: only-light
+:width: 100%
 
-One factor is not equally strict at every scale. The floor is nearest the noise
-at the smallest scale above `0`, which is where a lower floor takes in the most
-noise at the edges of islands. A lower floor can also close an island around a
-negative bowl, which is then filled as a hole, so the option is best used with
-`--convolve-first-fill-holes-negative-clip`.
+Faint emission in the same image, at a scale of `32`. Each panel is 22.5
+arcminutes across. Without the option (middle) the mask covers only the
+brightest emission. With a factor of `0.75` (right) it also covers the fainter
+arc in the upper left of the smoothed image (left). The line is the edge of the
+mask without the option.
+```
 
-A factor of `0.75` is a reasonable start. On two EMU images of the Galactic
-plane, with a flood clip of `0.025`, it grew the masks by 21% and 53% at a scale
-of `8`, and by 7 to 28% at larger scales. So far it has been judged on the masks
-it makes, and not yet on images cleaned with them.
+```{figure} _static/flood_bias_dark.png
+:alt: Three panels. The smoothed image has bright emission along the bottom and the right, and a fainter arc of emission in the upper left. The mask without the option covers only the bright emission. The mask with a factor of 0.75 also covers the arc.
+:figclass: only-dark
+:width: 100%
+
+Faint emission in the same image, at a scale of `32`. Each panel is 22.5
+arcminutes across. Without the option (middle) the mask covers only the
+brightest emission. With a factor of `0.75` (right) it also covers the fainter
+arc in the upper left of the smoothed image (left). The line is the edge of the
+mask without the option.
+```
+
+A factor of `0.75` is a reasonable start. Masks grow quickly below it, and by
+more in an image with little emission. The table gives the growth of the masks
+of two EMU images of the Galactic plane, with a flood clip of `0.025` and a
+negative clip of `3`. Without the option, the masks of the first cover 12% of
+the image at a scale of `8`, and those of the second 3%.
+
+| Factor | First image, scale `8` | Scale `64` | Second image, scale `8` | Scale `64` |
+| ------ | ---------------------- | ---------- | ----------------------- | ---------- |
+| `0.85` | +12%                   | +6%        | +26%                    | +8%        |
+| `0.75` | +21%                   | +10%       | +52%                    | +15%       |
+| `0.5`  | +63%                   | +22%       | +184%                   | +82%       |
+| `0.3`  | +104%                  | +43%       | +347%                   | +133%      |
+
+When using it:
+
+- Set `--convolve-first-fill-holes-negative-clip` as well. A lower floor can
+  close an island around a negative bowl, which is then filled as a hole.
+- The smallest scale above `0` grows the most, and takes in the most noise at
+  the edges of islands.
+- The noise of the filtered image is measured once for the whole image at each
+  scale. Where the noise varies across an image, as after a primary beam
+  correction, the floor is too low in the quiet parts.
 
 ## Working with per-scale masks
 
