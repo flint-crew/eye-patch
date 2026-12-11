@@ -421,6 +421,11 @@ holds little emission, as the centre of that sky. Blanked pixels are left out.
 The factor must be above `0`, as the zero point of the floor is otherwise within
 the noise.
 
+At the edge of the image, and beside blanked pixels, part of the smoothing
+kernel lies off the sky, which pulls the noise of the filtered image towards
+zero. The floor is lowered by that much less there, and not at all on the
+blanked pixels themselves, which would otherwise all be above it.
+
 One factor is not equally strict at every scale. The floor is nearest the noise
 at the smallest scale above `0`, which is where a lower floor takes in the most
 noise at the edges of islands. A lower floor can also close an island around a
