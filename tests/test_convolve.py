@@ -406,14 +406,19 @@ def _halo_mask(
     scale: int,
     bias_factor: float | None,
     flood_clip: float = 0.025,
+    blanked_beyond: float | None = None,
 ) -> NDArray[np.bool]:
-    """The mask of a bright compact source inside a faint, wide halo"""
+    """The mask of a bright compact source inside a faint, wide halo. The image may
+    be blanked beyond some radius of the source, which by the time a scale is masked
+    is a surround of zeros"""
     rng = np.random.default_rng(seed=5)
     image = rng.normal(size=(200, 200)).astype(np.float32)
     yy, xx = np.mgrid[:200, :200]
     radius_squared = (yy - 100) ** 2 + (xx - 100) ** 2
     image += 20.0 * np.exp(-radius_squared / (2 * 6.0**2))
     image += 1.0 * np.exp(-radius_squared / (2 * 30.0**2))
+    if blanked_beyond is not None:
+        image[radius_squared > blanked_beyond**2] = 0.0
     return convolve._create_convolved_scale_mask(
         base_image=image,
         fits_header=header,
@@ -474,6 +479,66 @@ def test_flood_bias_factor_leaves_the_native_scale_alone(
     with_factor = _halo_mask(beam_fits_header, 0, bias_factor=0.5)
 
     np.testing.assert_array_equal(default, with_factor)
+
+
+@pytest.mark.parametrize("scale", [8, 16])
+def test_flood_bias_factor_with_a_blanked_surround(
+    beam_fits_header: fits.Header, scale: int
+) -> None:
+    """Blanked pixels are zero in the filtered image, which is above a floor that
+    has been lowered below zero. Were they to join the floor they would close around
+    the sky, and all of it would be filled as a hole. They keep the floor that they
+    have without the option, so the island grows as it does in an image without them"""
+    default = _halo_mask(beam_fits_header, scale, bias_factor=None, blanked_beyond=80)
+    one = _halo_mask(beam_fits_header, scale, bias_factor=1.0, blanked_beyond=80)
+    lowered = _halo_mask(beam_fits_header, scale, bias_factor=0.75, blanked_beyond=80)
+
+    assert np.any(default)
+    np.testing.assert_array_equal(default, one)
+    assert np.all(lowered[default])
+    assert np.sum(default) < np.sum(lowered) < 2 * np.sum(default)
+
+
+def test_flood_bias_factor_at_the_edge_of_the_image(
+    beam_fits_header: fits.Header,
+) -> None:
+    """The convolution pads the image with zeros, which pulls the noise along the
+    edge of the filtered image towards zero. A floor lowered by the same amount
+    everywhere would at a low factor be below all of the edge, which closes around
+    the image and has all of it filled as a hole. The floor is lowered by less there"""
+    lowered = _halo_mask(beam_fits_header, 16, bias_factor=0.2)
+
+    assert np.any(lowered)
+    assert np.sum(lowered) < 0.25 * lowered.size
+
+
+def test_valid_sky_share() -> None:
+    """The share of the kernel on valid sky is all of it far from an edge, about
+    half of it on an edge of the image or of a blanked region, and about a quarter
+    in a corner. The pixel under the centre of the kernel puts each a little above
+    that. Blanked pixels have no share at all"""
+    scale = 16
+    kernel = convolve._scale_kernel(scale=scale, dtype=np.float32)
+    half_size = kernel.shape[0] // 2
+    edge = kernel[half_size:].sum() / kernel.sum()
+    corner = kernel[half_size:, half_size:].sum() / kernel.sum()
+    assert 0.5 < edge < 0.6
+    assert 0.25 < corner < 0.35
+
+    image = np.ones((101, 101), dtype=np.float32)
+    share = convolve._valid_sky_share(base_image=image, scale=scale)
+    assert share.shape == image.shape
+    assert np.all((share >= 0) & (share <= 1))
+    assert np.isclose(share[50, 50], 1.0, atol=1e-5)
+    assert np.isclose(share[0, 50], edge, atol=1e-5)
+    assert np.isclose(share[50, 100], edge, atol=1e-5)
+    assert np.isclose(share[0, 0], corner, atol=1e-5)
+
+    image[:, :40] = 0.0
+    share = convolve._valid_sky_share(base_image=image, scale=scale)
+    assert np.all(share[:, :40] == 0)
+    assert np.isclose(share[50, 40], edge, atol=1e-5)
+    assert np.isclose(share[50, 70], 1.0, atol=1e-5)
 
 
 def _noise_with_a_disk(radius: float) -> NDArray[np.float32]:

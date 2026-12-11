@@ -30,12 +30,42 @@ from eye_patch.naming import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from numpy.typing import NDArray
+    from numpy.typing import DTypeLike, NDArray
 
     from eye_patch.options import MaskingOptions
 
 # The number of pixels that the bias of the open filter is measured from
 _BIAS_SAMPLE_SIZE = 2_000_000
+
+
+def _scale_kernel(scale: int, dtype: DTypeLike) -> NDArray[np.floating]:
+    """The Gaussian kernel that an image is convolved with to reach a scale. It is
+    the Gaussian that wsclean forms for the scale, and is not normalised.
+
+    Args:
+        scale (int): The scale, in pixels, above 0
+        dtype (DTypeLike): The data type of the kernel, which is that of the image
+
+    Returns:
+        NDArray[np.floating]: The two-dimensional kernel, with an odd number of pixels a side
+    """
+    # Use the same Gaussian that wsclean forms for this scale, matttee
+    sigma = _wsclean_scale_to_sigma(scale=scale)
+    fwhm = sigma * 2.0 * np.sqrt(2.0 * np.log(2.0))
+
+    logger.info(f"Generating gaussian kernel for {scale=} {fwhm=:.3f} {sigma=:.3f}")
+
+    # Sample the kernel at unit pixel spacing out to 2.5 sigma either side. An
+    # odd number of pixels keeps the kernel centred so the image is not shifted
+    half_size = max(1, int(np.ceil(2.5 * sigma)))
+    x = np.arange(-half_size, half_size + 1)
+
+    # Form the 2d image grid here, ya sea dog
+    distance_squared = x[None, :] ** 2 + x[:, None] ** 2
+    kernel: NDArray[np.floating] = np.exp(-(distance_squared / (2 * sigma**2))).astype(
+        dtype
+    )
+    return kernel
 
 
 def convolve_image_by_scale(
@@ -73,21 +103,7 @@ def convolve_image_by_scale(
         )
 
     logger.info(f"Convoling with {scale=}")
-
-    # Use the same Gaussian that wsclean forms for this scale, matttee
-    sigma = _wsclean_scale_to_sigma(scale=scale)
-    fwhm = sigma * 2.0 * np.sqrt(2.0 * np.log(2.0))
-
-    logger.info(f"Generating gaussian kernel for {scale=} {fwhm=:.3f} {sigma=:.3f}")
-
-    # Sample the kernel at unit pixel spacing out to 2.5 sigma either side. An
-    # odd number of pixels keeps the kernel centred so the image is not shifted
-    half_size = max(1, int(np.ceil(2.5 * sigma)))
-    x = np.arange(-half_size, half_size + 1)
-
-    # Form the 2d image grid here, ya sea dog
-    distance_squared = x[None, :] ** 2 + x[:, None] ** 2
-    kernel = np.exp(-(distance_squared / (2 * sigma**2))).astype(image_data.dtype)
+    kernel = _scale_kernel(scale=scale, dtype=image_data.dtype)
 
     # Make sure the ships match dimensions
     kernel = kernel.reshape(image_data.shape[:-2] + kernel.shape)
@@ -202,6 +218,44 @@ def _open_filter_bias(
     return 0.0 if high == 0.0 else 0.5 * (low + high)
 
 
+def _valid_sky_share(
+    base_image: NDArray[np.floating], scale: int
+) -> NDArray[np.floating]:
+    """The share of the kernel of a scale that lies on valid sky, for every pixel.
+    Blanked pixels, which are zero in the image, are not valid sky, and nor is
+    anything beyond the edge of the image, which the convolution pads with zeros.
+
+    Where part of the kernel lies off valid sky the convolved image is pulled
+    towards zero, and so is its noise. That noise sits at this share of the bias of
+    the open filter (see ``_open_filter_bias``), so a floor that is lowered by a
+    share of the bias has to be lowered by that much less there. Otherwise the edge
+    of the image, and the edge of any blanked region, are above the floor, and a
+    floor that closes around the sky has the whole of it filled as a hole.
+
+    The share is set to zero on the blanked pixels themselves, which leaves their
+    floor as it is. A blanked region is zero in the convolved image, not noise, and
+    is above any floor that is below zero.
+
+    Args:
+        base_image (NDArray[np.floating]): The two-dimensional image at its native resolution. It is not modified.
+        scale (int): The scale, in pixels, above 0
+
+    Returns:
+        NDArray[np.floating]: The share, from 0 to 1, with the shape of the image
+    """
+    valid = base_image != 0
+    kernel = _scale_kernel(scale=scale, dtype=base_image.dtype)
+    share: NDArray[np.floating] = fftconvolve(
+        valid.astype(base_image.dtype), kernel, mode="same"
+    )
+    share /= kernel.sum()
+
+    # The transform leaves rounding errors either side of the limits
+    np.clip(share, 0.0, 1.0, out=share)
+    share[~valid] = 0.0
+    return share
+
+
 def _flood_bias_shift(
     base_image: NDArray[np.floating],
     convolved_image: NDArray[np.floating],
@@ -214,7 +268,8 @@ def _flood_bias_shift(
     bias above it. A factor of 1 is zero itself, so shifts nothing.
 
     The shift is added to the flood level, so the minimum absolute clip still raises
-    the floor beside deep negatives.
+    the floor beside deep negatives. It is the shift where the kernel of the scale
+    lies wholly on valid sky, and is less elsewhere (see ``_valid_sky_share``).
 
     Args:
         base_image (NDArray[np.floating]): The two-dimensional image at its native resolution. It is not modified.
@@ -223,7 +278,7 @@ def _flood_bias_shift(
         bias_factor (float): The number of times the size of the bias that the zero point of the floor is above the noise
 
     Returns:
-        float: The shift to add to the flood level, which is negative for a factor below 1
+        float: The shift to add to the flood level on valid sky, which is negative for a factor below 1
     """
     bias = _open_filter_bias(base_image=base_image, convolved_image=convolved_image)
     if not bias < 0:
@@ -290,12 +345,16 @@ def _create_convolved_scale_mask(
     flood_level = mac_threshold * flood_clip
     bias_factor = masking_options.convolve_first_flood_bias_factor
     if scale > 0 and bias_factor is not None:
-        flood_level += _flood_bias_shift(
+        shift = _flood_bias_shift(
             base_image=base_image,
             convolved_image=convolved_image,
             scale=scale,
             bias_factor=bias_factor,
         )
+        # Nothing shifts at a factor of 1, which saves the convolution. Elsewhere
+        # the shift follows how much of the kernel is on valid sky
+        if shift != 0:
+            flood_level += shift * _valid_sky_share(base_image=base_image, scale=scale)
 
     flood_floor = convolved_image > flood_level
     flood_floor_mask = binary_fill_holes(input=flood_floor)
