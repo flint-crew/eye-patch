@@ -323,6 +323,8 @@ The two options below change how holes and faint edges are handled. Both are opt
 in, and so far have been judged on the masks they make, not on images cleaned
 with them.
 
+(fill-holes-negative-clip)=
+
 ### Holes in the flood fill
 
 The holes of the flood floor are filled before the flood fill, so an island
@@ -334,6 +336,9 @@ which the clean should not reach into.
 are below minus this many times the noise of the image smoothed to the scale. A
 value of `3` is a reasonable start: it leaves out a negative bowl, while holes
 at the level of the noise are still filled.
+
+Where the holes come from, and how the negative pixels are picked out, is
+described in {doc}`negative_holes`.
 
 <!-- The figures are made with docs/scripts/negative_holes_figure.py -->
 
