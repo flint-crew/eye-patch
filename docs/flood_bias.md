@@ -45,21 +45,50 @@ Simulated noise moves in the same way, so this is the filter and not the sky.
 ## Measuring the bias
 
 The bias is the centre of that noise. It is measured from the filtered image, at
-each scale above `0`:
+each scale above `0`, in two steps:
 
 1. Keep the pixels at or below zero. Most emission is above zero, so these are
    mostly noise. Blanked pixels are left out.
-2. Find the level that is the median of the pixels between twice itself and
-   zero. That range reaches as far below the level as zero is above it, so the
-   cut at zero does not pull the level down.
+2. Leave out the pixels below twice the centre, which are as far below the
+   centre as zero is above it. The median of the pixels that are kept is the
+   centre.
 
-The median of all the pixels of the first step would be too low, by 13% at a
-scale of `8` in the image above. The median of the whole image would be too high
-in an image with a lot of emission.
+The first step cuts the noise on one side only, so the median of its pixels is
+too low, by 13% at a scale of `8` in the image above. The second step cuts it by
+as much on the other side, which leaves as many pixels below the centre as above
+it.
 
-A large image is measured from about two million of its pixels, taken on a
-regular grid. Should no bias be found, the floor is left where it is and a
-warning is logged.
+<!-- The figure is made with docs/scripts/bias_measure_figure.py -->
+
+```{figure} _static/bias_measure_light.png
+:alt: Two rows, each a bell-shaped peak of pixel values that is centred below zero. In the first row the pixels above zero are left out, and the median of the pixels kept is below the centre of the peak. In the second row the pixels below twice the centre are left out as well, so the pixels kept reach equally far either side of the centre, and their median is on the centre.
+:figclass: only-light
+:width: 100%
+
+A sketch of the two steps, with an idealised peak for the noise. The pixels at
+or below zero (top) are cut on one side of the peak, and their median is below
+its centre. Without the pixels below twice the centre (bottom) the peak is cut
+by as much on both sides, and the median is on the centre.
+```
+
+```{figure} _static/bias_measure_dark.png
+:alt: Two rows, each a bell-shaped peak of pixel values that is centred below zero. In the first row the pixels above zero are left out, and the median of the pixels kept is below the centre of the peak. In the second row the pixels below twice the centre are left out as well, so the pixels kept reach equally far either side of the centre, and their median is on the centre.
+:figclass: only-dark
+:width: 100%
+
+A sketch of the two steps, with an idealised peak for the noise. The pixels at
+or below zero (top) are cut on one side of the peak, and their median is below
+its centre. Without the pixels below twice the centre (bottom) the peak is cut
+by as much on both sides, and the median is on the centre.
+```
+
+The second step needs the centre before it can leave anything out, so the centre
+is found by trial. A level is tried in its place. It is raised if the median of
+the pixels kept is above it, and lowered if not, until the two agree.
+
+The median of the whole image is not used, as emission pulls it up. A large
+image is measured from about two million of its pixels, taken on a regular grid.
+Should no bias be found, the floor is left where it is and a warning is logged.
 
 ## Setting the floor
 
