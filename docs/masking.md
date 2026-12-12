@@ -372,16 +372,17 @@ bright source inside it stays in the mask. The line is where the smoothed image
 
 A flood clip near `0` puts the flood floor just above zero, which is still well
 above the noise of the filtered image. Faint emission at the edge of an island
-can then stay out of the mask.
+can then stay out of the mask of that scale.
 
 `--convolve-first-flood-bias-factor` lowers the floor towards that noise, at
 scales above `0`. A factor of `1` leaves the floor where it is, and lower
-factors grow islands further into faint emission. It must be above `0`. The
+factors lower it further, so islands grow further out. It must be above `0`. The
 seeds are unchanged, and a higher flood clip still raises the floor, most of all
 beside deep negatives.
 
-How that noise is measured, and the floor set from it, is described in
-{doc}`flood_bias`.
+At each scale the floor is lowered by the same amount across the whole image,
+and that amount is set from the noise of the filtered image. {doc}`flood_bias`
+explains how the noise is measured and how the floor is set from it.
 
 <!-- The figures are made with docs/scripts/flood_bias_figure.py -->
 
@@ -409,11 +410,12 @@ arc in the upper left of the smoothed image (left). The line is the edge of the
 mask without the option.
 ```
 
-A factor of `0.75` is a reasonable start. Masks grow quickly below it, and by
-more in an image with little emission. The table gives the growth of the masks
-of two EMU images of the Galactic plane, with a flood clip of `0.025` and a
-negative clip of `3`. Without the option, the masks of the first cover 12% of
-the image at a scale of `8`, and those of the second 3%.
+The option is experimental, and no factor has been tested on cleaned images yet.
+Masks grow quickly below `0.75`, and by more in an image with little emission.
+The table gives the growth of the masks of two EMU images of the Galactic plane,
+with a flood clip of `0.025` and a negative clip of `3`. Without the option, the
+masks of the first cover 12% of the image at a scale of `8`, and those of the
+second 3%.
 
 | Factor | First image, scale `8` | Scale `64` | Second image, scale `8` | Scale `64` |
 | ------ | ---------------------- | ---------- | ----------------------- | ---------- |
@@ -422,15 +424,23 @@ the image at a scale of `8`, and those of the second 3%.
 | `0.5`  | +63%                   | +22%       | +184%                   | +82%       |
 | `0.3`  | +104%                  | +43%       | +347%                   | +133%      |
 
+At scales of `16` and above, very little of this growth is new sky. With a
+factor of `0.75`, over nine tenths of the pixels added at each of those scales
+were already in the mask of a smaller scale. Sky that no scale could clean
+before came almost only from a scale of `8`. Taken together, the masks of all
+scales grew from 12% to 15% of the first image, and from 3% to 4% of the second.
+
 When using it:
 
 - Set `--convolve-first-fill-holes-negative-clip` as well. A lower floor can
   close an island around a negative bowl, which is then filled as a hole.
-- The smallest scale above `0` grows the most, and takes in the most noise at
-  the edges of islands.
-- The noise of the filtered image is measured once for the whole image at each
-  scale. Where the noise varies across an image, as after a primary beam
-  correction, the floor is too low in the quiet parts.
+- The smallest scale above `0` grows the most, and some of that growth is just
+  noise at the edges of islands. In a simulation of compact sources with nothing
+  faint around them, the masks still grew by about 40% at a scale of `8` with a
+  factor of `0.75`.
+- If the noise varies across an image, as it does after a primary beam
+  correction, the floor is too low in the quiet parts and the masks can spread
+  over them (see {doc}`flood_bias`).
 
 ## Working with per-scale masks
 
