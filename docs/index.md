@@ -9,6 +9,8 @@
 ```{toctree}
 :maxdepth: 1
 masking.md
+negative_holes.md
+flood_bias.md
 ```
 
 ## Indices and tables

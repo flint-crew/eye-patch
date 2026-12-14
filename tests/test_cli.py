@@ -93,6 +93,36 @@ def test_arg_parser_scales_as_fwhm() -> None:
     assert masking_options.beam_shape_erode_scales_as_fwhm
 
 
+def test_arg_parser_convolve_first_fill_holes_negative_clip() -> None:
+    """The option to leave negative holes unfilled is available from the CLI, and
+    is off unless asked for"""
+    parser = get_parser()
+    for extra, expected in (
+        ([], None),
+        (["--convolve-first-fill-holes-negative-clip", "3"], 3.0),
+    ):
+        args = parser.parse_args(args=["mask", "img", "--convolve-first", *extra])
+        masking_options = create_options_from_parser(
+            parser_namespace=args, options_class=MaskingOptions
+        )
+        assert masking_options.convolve_first_fill_holes_negative_clip == expected
+
+
+def test_arg_parser_convolve_first_flood_bias_factor() -> None:
+    """The option to lower the flood floor is available from the CLI, and is off
+    unless asked for"""
+    parser = get_parser()
+    for extra, expected in (
+        ([], None),
+        (["--convolve-first-flood-bias-factor", "0.75"], 0.75),
+    ):
+        args = parser.parse_args(args=["mask", "img", "--convolve-first", *extra])
+        masking_options = create_options_from_parser(
+            parser_namespace=args, options_class=MaskingOptions
+        )
+        assert masking_options.convolve_first_flood_bias_factor == expected
+
+
 def test_sub_command_parsers_are_standalone() -> None:
     """Each sub-command's get_parser configures a sub-parser of the eye-patch CLI,
     but should also build a parser of its own when not given one"""
